@@ -488,6 +488,26 @@ workflow.
 - **Gitleaks findings**: the log is redacted; find the commit with `gitleaks
   git` locally and rotate the secret before allow-listing anything.
 
+## Integration validation
+
+Before v0.1.0, the library was run from a private consumer repository generated
+from a Python project template and pinned by commit SHA. Observed on
+GitHub-hosted runners:
+
+| Area | Result |
+|---|---|
+| Cross-repository resolution | All four workflows and both actions resolved by SHA from a private repository |
+| Baseline | `python-checks`, `secrets`, `sast`, `zizmor` and `CI result` all pass |
+| Failure propagation | A lint error, failing test, build-only failure, stale lock, missing recipe, secret, Semgrep finding and zizmor finding each fail their job and `CI result` |
+| Mandatory-job safety | A skipped required job, and `needs` that differs from `required-jobs`, fail `CI result` |
+| Tracked files | A recipe that modifies a tracked file fails `python-checks` |
+| Cancellation | A superseded run is cancelled and its `CI result` does not pass |
+| Tool installation | `setup-just` installs and verifies its checksum on x64 and arm64 |
+| Scope | Workflows operate on the caller's repository; `CI result` needs no checkout and only read-only metadata permission |
+
+Not validated: Dependabot upgrade PRs (they need published release tags),
+GitHub Enterprise Server, self-hosted runners.
+
 ## Contributing
 
 1. Branch from `main`; keep changes small and focused.
