@@ -15,11 +15,12 @@ a private caller needs nothing beyond `uses:`.
 
 | Component | Kind | Purpose |
 |---|---|---|
-| [`python-checks.yml`](.github/workflows/python-checks.yml) | reusable workflow | uv lock check, dependency audit, locked install, Ruff lint and format, mypy, pytest, build |
+| [`python-checks.yml`](.github/workflows/python-checks.yml) | reusable workflow | Installs pinned uv and just, then runs your project's standard recipes: `lock-check`, `audit`, `sync`, `check`, `build` |
 | [`secrets.yml`](.github/workflows/secrets.yml) | reusable workflow | Gitleaks over the full Git history (pinned, checksum-verified, redacted) |
 | [`sast.yml`](.github/workflows/sast.yml) | reusable workflow | Semgrep `p/python` + `p/secrets` |
 | [`zizmor.yml`](.github/workflows/zizmor.yml) | reusable workflow | zizmor audit of the caller's workflows (offline) |
 | [`ci-result`](.github/actions/ci-result/action.yml) | composite action | One always-run job that passes only if every required job succeeded |
+| [`setup-just`](.github/actions/setup-just/action.yml) | composite action | Installs a pinned, checksum-verified `just` for your own custom jobs |
 
 Every reusable workflow checks out and scans **the calling repository**, runs
 with `contents: read`, and takes no secrets.
@@ -72,23 +73,28 @@ All are called with
 
 ### `python-checks.yml`
 
-Expects at the repository root: `pyproject.toml`, `uv.lock`, `src/` and
-`tests/` directories, `ruff`, `mypy` and `pytest` in the locked dev
-dependencies, and a buildable package. Steps, in order: `uv lock --check`,
-`uv audit --frozen`, `uv sync --locked`, `ruff check .`,
-`ruff format --check .`, `mypy src tests`, `pytest -q`, `uv build`.
+Runs on the calling repository's checkout: installs uv (pinned) and just
+(pinned, SHA-256 verified), confirms the required recipes exist, then runs, in
+order: `just lock-check`, `just audit`, `just sync`, `just check`,
+`just build`, and finally fails if any tracked file changed. Every step is named
+after its recipe, so a failure is reproduced locally by running that recipe.
 
 | Input | Type | Default | Meaning |
 |---|---|---|---|
 | `python-version` | string | `""` | Passed to uv. Empty means uv uses the project's `.python-version` / `requires-python`. |
 | `uv-version` | string | `0.14.0` | uv release to install. |
 
-Outputs: none. Runner: `ubuntu-24.04`. Network: your package index and the OSV
-advisory service (`uv audit`, a uv preview feature).
+The just version is chosen by the release you pin; it has no input. Outputs:
+none. Runner: `ubuntu-24.04`. Network: your package index and the OSV advisory
+service (`uv audit`, a uv preview feature).
 
-If your project needs a different sequence (extras, another runner, a
-database service, other directories), keep your own job and reuse only the
-security workflows and `ci-result`.
+Dependency auditing stays inside this workflow (`just audit`) because every
+project that uses it wants it and it needs the same toolchain. A project that
+must not call an external advisory service in CI should keep its own job.
+
+If your project needs a different sequence (extras, a database service, a
+matrix, another runner), keep your own job: install tools with
+`setup-just` and call the same recipes.
 
 ### `secrets.yml`
 
@@ -117,6 +123,107 @@ Callers must grant `contents: read` (at workflow or job level). A caller that
 grants less, for example `permissions: {}` on the calling job, cannot check out
 the repository.
 
+## The justfile contract
+
+The shared workflows know nothing about your package layout, uv workspaces,
+pytest markers or how many distributions you build. Your `justfile` does. The
+workflow runs these recipe names; their meaning is fixed, their content is yours.
+
+| Recipe | Required by | Meaning |
+|---|---|---|
+| `lock-check` | `python-checks.yml` | Verify the lock file is consistent. Must not modify files. |
+| `audit` | `python-checks.yml` | Dependency vulnerability check. |
+| `sync` | `python-checks.yml` | Install locked dependencies (never re-resolve). |
+| `check` | `python-checks.yml` | Quality checks and the normal tests: lint, format-check, typecheck, test. |
+| `build` | `python-checks.yml` | Build distributable artifacts. Never publish or deploy. |
+| `default` | recommended | `just --list`. |
+| `lint`, `format-check`, `typecheck`, `test` | recommended for Python | Building blocks of `check`. Must not modify files. |
+| `format`, `lock`, `clean` | recommended | Explicit developer actions; never run in CI. |
+| `test-integration`, `test-packaging`, `test-ui` | optional | Project-specific suites, run by your own jobs. |
+| `secrets`, `sast`, `zizmor`, `security` | recommended | Local equivalents of the shared security workflows. |
+| `ci-checks` | recommended | The local approximation of CI: `sync`, `check`, `build`, `audit`. |
+| `hooks`, `dev` | optional | Developer conveniences. |
+
+Rules that keep CI and local runs identical:
+
+- Recipes are standalone commands, not wrappers around `curl | sh`.
+- `check` must not run the same test or linter twice, and must not run the
+  security suite (those run as their own jobs).
+- A recipe that does not apply is left undefined. Do not define empty recipes
+  that succeed; `python-checks.yml` fails when a required recipe is missing.
+
+Single package:
+
+```just
+default:
+    @just --list
+
+# Install locked dependencies
+sync:
+    uv sync --locked
+
+# Verify uv.lock is current
+lock-check:
+    uv lock --check
+
+# Audit locked dependencies
+audit:
+    uv audit --frozen --preview-features audit-command
+
+# Ruff lint
+lint:
+    uv run --locked ruff check .
+
+# Verify formatting
+format-check:
+    uv run --locked ruff format --check .
+
+# Static type checks
+typecheck:
+    uv run --locked mypy src tests
+
+# Run tests
+test:
+    uv run --locked pytest -q
+
+# Lint, formatting, types and tests
+check: lint format-check typecheck test
+
+# Build the sdist and wheel
+build:
+    uv build
+```
+
+A uv workspace changes only the implementations: `uv sync --locked
+--all-packages`, `uv run --locked pytest` and `uv build --all-packages`.
+
+### Minimal adoption without any other tooling
+
+Add the justfile above to your project, then call the workflow from
+`.github/workflows/ci.yml` as in the [Quick start](#quick-start). Nothing else
+from this account is needed: no template, no CLI, no token.
+
+### Security boundary
+
+A pull request can change its own `justfile` and its own workflows. Therefore
+the mandatory scans (`secrets.yml`, `sast.yml`, `zizmor.yml`) are separate
+reusable workflows that **do not run your recipes**: they install and execute
+the pinned tools themselves, so a PR cannot make them pass by redefining
+`just secrets`. This is not tamper-proof: a PR can still delete a job from its
+own `ci.yml`, change `.gitleaks.toml` or add exclusions. Protect `main` with a
+required `CI result` check whose `required-jobs` list is reviewed (the
+aggregate fails if `needs` and `required-jobs` disagree) and review changes to
+`.github/` and scanner configuration with the same care as code. Workflows
+triggered by untrusted forks never receive secrets from these workflows.
+
+### Migrating from a hard-coded Python workflow
+
+1. Add the recipes above to your `justfile`, keeping your existing commands,
+   flags and offline guarantees inside them.
+2. Run `just ci-checks` locally.
+3. Replace your inline Python job with the `python-checks.yml` call.
+4. Keep project-specific jobs and add them to `needs` and `required-jobs`.
+
 ## Composite action: `ci-result`
 
 Keep the aggregate job **in your repository** so the check name is yours and
@@ -139,6 +246,26 @@ they are never interpolated into shell code.
 Always pair it with `if: ${{ always() }}`; a skipped aggregate job counts as
 passing in branch protection. A job that calls a reusable workflow reports
 `skipped` here if it was skipped, which fails the check as intended.
+
+## Composite action: `setup-just`
+
+For custom jobs that run standard recipes (matrix, service containers, other
+runners). No inputs: it installs the `just` version of the release you pin, for
+Linux x64 or arm64, after verifying its SHA-256.
+
+```yaml
+steps:
+  - uses: actions/checkout@<FULL_COMMIT_SHA> # vX.Y.Z
+    with:
+      persist-credentials: false
+  - uses: astral-sh/setup-uv@<FULL_COMMIT_SHA> # vX.Y.Z
+  - uses: codespider/.github/.github/actions/setup-just@<FULL_COMMIT_SHA> # vX.Y.Z
+  - run: just sync test-integration
+```
+
+Uses `sudo` to place the binary in `/usr/local/bin`, as on GitHub-hosted
+runners. A Python/uv setup action is deliberately not provided: it would only
+wrap `astral-sh/setup-uv`.
 
 ### Required status check
 
@@ -166,6 +293,11 @@ Known limits: offline zizmor skips its online audits (such as impostor-commit
 checks); the Semgrep registry and the OSV service are external dependencies.
 
 ### Same-repository references
+
+`python-checks.yml` repeats the just version and checksum that `setup-just`
+declares, because a reusable workflow cannot yet be validated by actionlint when
+it references siblings with `$/`. `tests/check-just-pin-sync.sh` fails CI if the
+two drift.
 
 GitHub documents `$/path` as the way to reference an action or workflow in the
 same repository at the exact commit being run (runner 2.336.0 or newer). The
@@ -221,7 +353,7 @@ updates:
     groups:
       shared-ci:
         patterns:
-          - "codespider/.github"
+          - "codespider/.github*"
 ```
 
 Lifecycle: a release is published; Dependabot's scheduled run in each consumer
@@ -287,7 +419,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@<FULL_COMMIT_SHA> # vX.Y.Z
-      - run: uv run --locked pytest -m integration
+      - uses: codespider/.github/.github/actions/setup-just@<FULL_COMMIT_SHA> # vX.Y.Z
+      - run: just sync test-integration
   ci-result:
     name: CI result
     if: ${{ always() }}
@@ -358,8 +491,9 @@ workflow.
 ## Contributing
 
 1. Branch from `main`; keep changes small and focused.
-2. `bash tests/ci-result.test.sh`, `bash tests/check-pins.test.sh`, `bash tests/check-pins.sh`, `bash tests/check-action-metadata.sh`, `actionlint`,
-   `shellcheck` and `uvx zizmor --offline .` must pass; CI runs the same.
+2. `just ci-checks` must pass (actionlint, ShellCheck, pin and metadata checks, the
+   regression tests and offline zizmor). The hosted `Lint and test` job runs
+   `just check`.
 3. Pin any new third-party action to a full SHA with a version comment.
 4. Add a CHANGELOG entry under "Unreleased".
 

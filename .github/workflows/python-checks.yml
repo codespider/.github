@@ -1,9 +1,11 @@
-# Reusable: quality gate for a uv-managed Python project.
+# Reusable: quality gate for a uv-managed Python project, driven by the CALLING
+# repository's justfile. The workflow installs pinned tools and runs standard
+# recipes; what each recipe does is the project's business. See "The justfile
+# contract" in README.md.
 #
-# Runs against the CALLING repository (actions/checkout checks out the caller).
-# Requires pyproject.toml and uv.lock at the repository root, dev dependencies
-# providing ruff, mypy and pytest, a `src` and a `tests` directory, and a
-# buildable package. Repositories that differ should keep their own job.
+# Required recipes: lock-check, audit, sync, check, build. A missing recipe fails
+# the job with a message naming it. Every step names the recipe, so a failure is
+# reproduced locally by running that recipe.
 
 name: Python checks
 
@@ -30,9 +32,14 @@ jobs:
   python:
     name: Python quality checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 15
     permissions:
       contents: read
+    env:
+      # Keep in sync with .github/actions/setup-just/action.yml
+      # (tests/check-just-pin-sync.sh enforces it).
+      JUST_VERSION: "1.59.0"
+      JUST_SHA256_X86_64: "409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e"
     steps:
       - name: Check out the calling repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,26 +53,51 @@ jobs:
           python-version: ${{ inputs.python-version }}
           enable-cache: false
 
-      - name: Check the lock file is current
-        run: uv lock --check
+      - name: Install just
+        run: |
+          set -euo pipefail
+          asset="just-${JUST_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${asset}" \
+            "https://github.com/casey/just/releases/download/${JUST_VERSION}/${asset}"
+          echo "${JUST_SHA256_X86_64}  ${RUNNER_TEMP}/${asset}" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/just-extract"
+          tar -xzf "${RUNNER_TEMP}/${asset}" -C "${RUNNER_TEMP}/just-extract" just
+          sudo install -m 0755 "${RUNNER_TEMP}/just-extract/just" /usr/local/bin/just
+          just --version
 
-      - name: Audit locked dependencies
-        run: uv audit --frozen --preview-features audit-command
+      - name: Require the standard recipes
+        run: |
+          # BEGIN recipe-check
+          missing=""
+          for recipe in lock-check audit sync check build; do
+            just --show "${recipe}" >/dev/null 2>&1 || missing="${missing} ${recipe}"
+          done
+          if [ -n "${missing}" ]; then
+            echo "::error title=Missing just recipe::The justfile must define:${missing}. See the justfile contract in the codespider/.github README."
+            exit 1
+          fi
+          # END recipe-check
 
-      - name: Install locked dependencies
-        run: uv sync --locked
+      - name: Verify the lock file (just lock-check)
+        run: just lock-check
 
-      - name: Ruff lint
-        run: uv run --locked ruff check .
+      - name: Audit locked dependencies (just audit)
+        run: just audit
 
-      - name: Ruff format check
-        run: uv run --locked ruff format --check .
+      - name: Install locked dependencies (just sync)
+        run: just sync
 
-      - name: mypy
-        run: uv run --locked mypy src tests
+      - name: Quality checks and tests (just check)
+        run: just check
 
-      - name: pytest
-        run: uv run --locked pytest -q
+      - name: Build distributions (just build)
+        run: just build
 
-      - name: Build distributions
-        run: uv build
+      - name: Require unchanged tracked files
+        run: |
+          changes="$(git status --porcelain=v1 --untracked-files=no)"
+          if [ -n "${changes}" ]; then
+            echo "::error title=Working tree modified::The recipes above must not modify tracked files."
+            printf '%s\n' "${changes}"
+            exit 1
+          fi

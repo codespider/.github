@@ -39,25 +39,17 @@ jobs:
           curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${asset}" \
             "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${asset}"
           echo "${ACTIONLINT_SHA256}  ${RUNNER_TEMP}/${asset}" | sha256sum -c -
-          tar -xzf "${RUNNER_TEMP}/${asset}" -C "${RUNNER_TEMP}" actionlint
+          mkdir -p "${RUNNER_TEMP}/actionlint-bin"
+          tar -xzf "${RUNNER_TEMP}/${asset}" -C "${RUNNER_TEMP}/actionlint-bin" actionlint
+          echo "${RUNNER_TEMP}/actionlint-bin" >> "${GITHUB_PATH}"
 
-      - name: actionlint
-        run: '"${RUNNER_TEMP}/actionlint" -color'
+      - name: Set up just
+        uses: ./.github/actions/setup-just
 
-      - name: ShellCheck
-        run: shellcheck .github/actions/ci-result/check.sh tests/*.sh
-
-      - name: Action references are pinned
-        run: bash tests/check-pins.sh
-
-      - name: Action metadata has no expressions outside runs
-        run: bash tests/check-action-metadata.sh
-
-      - name: Pin checker tests
-        run: bash tests/check-pins.test.sh
-
-      - name: ci-result tests
-        run: bash tests/ci-result.test.sh
+      # The same recipe contributors run locally: actionlint, ShellCheck, pin and
+      # metadata checks, and the regression tests (see the justfile).
+      - name: Lint and test (just check)
+        run: just check
 
   # The shared workflows scan this repository the same way they scan a consumer.
   secrets:

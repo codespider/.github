@@ -1,0 +1,33 @@
+name: Set up just
+description: >-
+  Installs a pinned just release for Linux x64 or arm64, verified against a
+  SHA-256 stored in this action, and puts it on PATH. No inputs: the version is
+  chosen by the release of this repository you pin.
+
+runs:
+  using: composite
+  steps:
+    - name: Install just
+      shell: bash
+      env:
+        # Keep in sync with .github/workflows/python-checks.yml
+        # (tests/check-just-pin-sync.sh enforces it).
+        JUST_VERSION: "1.59.0"
+        JUST_SHA256_X86_64: "409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e"
+        JUST_SHA256_AARCH64: "23871b1702bfd550fb5f901778fd4290ecf2ee034a45a889fbe96d89b188086d"
+      run: |
+        set -euo pipefail
+        case "$(uname -m)" in
+          x86_64)  arch=x86_64;  sha="${JUST_SHA256_X86_64}" ;;
+          aarch64 | arm64) arch=aarch64; sha="${JUST_SHA256_AARCH64}" ;;
+          *) echo "::error title=setup-just::Unsupported architecture: $(uname -m)"; exit 1 ;;
+        esac
+        [ "$(uname -s)" = Linux ] || { echo "::error title=setup-just::Linux runners only."; exit 1; }
+        asset="just-${JUST_VERSION}-${arch}-unknown-linux-musl.tar.gz"
+        curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${asset}" \
+          "https://github.com/casey/just/releases/download/${JUST_VERSION}/${asset}"
+        echo "${sha}  ${RUNNER_TEMP}/${asset}" | sha256sum -c -
+        mkdir -p "${RUNNER_TEMP}/just-extract"
+        tar -xzf "${RUNNER_TEMP}/${asset}" -C "${RUNNER_TEMP}/just-extract" just
+        sudo install -m 0755 "${RUNNER_TEMP}/just-extract/just" /usr/local/bin/just
+        just --version
