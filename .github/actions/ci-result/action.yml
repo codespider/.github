@@ -11,7 +11,7 @@ inputs:
       Must equal the keys of the calling job's `needs` exactly.
     required: true
   needs-json:
-    description: 'The caller''s `needs` context: pass ${{ toJSON(needs) }}.'
+    description: The caller's `needs` context, serialised with the toJSON function.
     required: true
 
 runs:

@@ -358,7 +358,7 @@ workflow.
 ## Contributing
 
 1. Branch from `main`; keep changes small and focused.
-2. `bash tests/ci-result.test.sh`, `bash tests/check-pins.test.sh`, `bash tests/check-pins.sh`, `actionlint`,
+2. `bash tests/ci-result.test.sh`, `bash tests/check-pins.test.sh`, `bash tests/check-pins.sh`, `bash tests/check-action-metadata.sh`, `actionlint`,
    `shellcheck` and `uvx zizmor --offline .` must pass; CI runs the same.
 3. Pin any new third-party action to a full SHA with a version comment.
 4. Add a CHANGELOG entry under "Unreleased".

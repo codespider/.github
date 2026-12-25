@@ -50,6 +50,9 @@ jobs:
       - name: Action references are pinned
         run: bash tests/check-pins.sh
 
+      - name: Action metadata has no expressions outside runs
+        run: bash tests/check-action-metadata.sh
+
       - name: Pin checker tests
         run: bash tests/check-pins.test.sh
 
