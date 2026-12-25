@@ -1,0 +1,33 @@
+# Reusable: Semgrep static analysis of the CALLING repository (Python rules and
+# secret patterns). Needs outbound HTTPS to semgrep.dev to fetch the registry
+# rulesets; no account or token is used and Semgrep metrics are disabled.
+
+name: SAST
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  semgrep:
+    name: semgrep
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the calling repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+
+      - name: Semgrep
+        run: uvx --from 'semgrep==1.189.0' semgrep scan --config p/python --config p/secrets --error --metrics=off

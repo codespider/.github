@@ -1,0 +1,7 @@
+rules:
+  # GitHub's `$/...` same-repository syntax is not yet understood by actionlint
+  # (1.7.12), which would then fail on valid files. Revisit when it is.
+  # Scoped to the one workflow that references its own repository.
+  self-repository:
+    ignore:
+      - ci.yml

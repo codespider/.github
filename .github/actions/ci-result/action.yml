@@ -1,0 +1,26 @@
+name: CI result
+description: >-
+  Fails unless every required job in the caller's `needs` finished with
+  "success". Use it in a single always-run aggregate job so branch protection
+  can require one stable check. Needs no checkout and no token.
+
+inputs:
+  required-jobs:
+    description: >-
+      Whitespace-separated job IDs (not display names) that must all succeed.
+      Must equal the keys of the calling job's `needs` exactly.
+    required: true
+  needs-json:
+    description: 'The caller''s `needs` context: pass ${{ toJSON(needs) }}.'
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Check required jobs
+      shell: bash
+      env:
+        REQUIRED_JOBS: ${{ inputs.required-jobs }}
+        NEEDS_JSON: ${{ inputs.needs-json }}
+        CHECK_SCRIPT: ${{ github.action_path }}/check.sh
+      run: bash "${CHECK_SCRIPT}"

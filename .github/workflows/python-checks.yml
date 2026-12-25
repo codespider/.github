@@ -1,0 +1,71 @@
+# Reusable: quality gate for a uv-managed Python project.
+#
+# Runs against the CALLING repository (actions/checkout checks out the caller).
+# Requires pyproject.toml and uv.lock at the repository root, dev dependencies
+# providing ruff, mypy and pytest, a `src` and a `tests` directory, and a
+# buildable package. Repositories that differ should keep their own job.
+
+name: Python checks
+
+on:
+  workflow_call:
+    inputs:
+      python-version:
+        description: >-
+          Python version for uv to use (for example "3.14"). Empty (default)
+          lets uv honour the project's .python-version / requires-python.
+        type: string
+        required: false
+        default: ""
+      uv-version:
+        description: uv release to install. Pinned; override only to upgrade or roll back.
+        type: string
+        required: false
+        default: "0.14.0"
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python quality checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the calling repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ inputs.uv-version }}
+          python-version: ${{ inputs.python-version }}
+          enable-cache: false
+
+      - name: Check the lock file is current
+        run: uv lock --check
+
+      - name: Audit locked dependencies
+        run: uv audit --frozen --preview-features audit-command
+
+      - name: Install locked dependencies
+        run: uv sync --locked
+
+      - name: Ruff lint
+        run: uv run --locked ruff check .
+
+      - name: Ruff format check
+        run: uv run --locked ruff format --check .
+
+      - name: mypy
+        run: uv run --locked mypy src tests
+
+      - name: pytest
+        run: uv run --locked pytest -q
+
+      - name: Build distributions
+        run: uv build
